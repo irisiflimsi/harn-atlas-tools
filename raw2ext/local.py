@@ -18,11 +18,12 @@ STROKE = "stroke:#000000;"
 def execute(polygons, lines, points):
     """Actual main method."""
 
-    artifacts(polygons, lines, points)
-    contours(polygons, lines, points)
-    towers(polygons)
+#    artifacts(polygons, lines, points)
+#    contours(polygons, lines, points)
+#    towers(polygons)
     houses(polygons, lines, points)
-    numbers(polygons, points)
+#    numbers(polygons, points)
+#    watr(polygons, lines)
 
 def artifacts(polygons, lines, points):
     """Remove artifacts from export."""
@@ -74,7 +75,8 @@ def contours(polygons, lines, points):
     sql(f"""
       SELECT id, wkb_geometry, ST_Xmin(wkb_geometry), ST_Ymin(wkb_geometry),
         ST_Xmax(wkb_geometry), ST_Ymax(wkb_geometry)
-      FROM {polygons} WHERE ST_Area(wkb_geometry) > 1e-6;
+      FROM {polygons}
+      WHERE ST_Area(wkb_geometry) > 1e-6 AND type NOT LIKE 'image%';
     """)
     frame = sql()[0]
     sql(f"""
@@ -314,6 +316,8 @@ def houses(polygons, lines, points):
                       DELETE FROM {polygons} WHERE id = {merge[0]}
                     """)
             subtract_new_from_previous(polygons, new_row)
+        else:
+            LOGGER.debug("ignore %s", row)
     LOGGER.info("convert non-filled lines to blocks")
     sql(f"""
       SELECT id, wkb_geometry FROM {polygons} WHERE type = 'Ground floor' ORDER BY id
@@ -375,6 +379,39 @@ def numbers(polygons, points):
     sql(f"""
       DELETE FROM {points} WHERE type LIKE 'Ground floor (%'
     """)
+
+def watr(polygons, lines):
+    """Detect walls and trees."""
+    sql(f"""
+      UPDATE {lines} SET type = 'Wall'
+      WHERE type LIKE '%stroke-width:3.4;%'
+      RETURNING id
+    """)
+    LOGGER.debug("walls: %s", len(sql()))
+    sql(f"""
+      INSERT INTO {polygons} (id, type, wkb_geometry)
+        SELECT id, 'Trees', ST_MakePolygon(t1.wkb_geometry)
+        FROM {lines} AS t1
+        WHERE t1.type LIKE '%Tree%'
+      RETURNING id
+    """)
+    inserted = str([x[0] for x in sql()])[1:-1]
+    LOGGER.debug("immediate trees: %s", inserted)
+    sql(f"""
+      INSERT INTO {polygons} (id, type, wkb_geometry)
+        SELECT t1.id, 'Trees', ST_MakePolygon(ST_AddPoint(t1.wkb_geometry, ST_StartPoint(t1.wkb_geometry))) FROM {lines} AS t1, LATERAL (
+          SELECT t2.type, t2.wkb_geometry
+          FROM {polygons} AS t2
+          WHERE ST_Covers(t2.wkb_geometry, t1.wkb_geometry)
+            AND t2.id > t1.id AND t2.id < t1.id + 5 AND t2.type LIKE 'image%'
+          ORDER BY t2.id ASC LIMIT 1
+        )
+        AS t3
+        WHERE t3.type LIKE 'imageTree%' AND NOT t1.id IN ({inserted})
+      RETURNING id
+    """)
+
+    LOGGER.debug("clip trees: %s", str([x[0] for x in sql()])[1:-1])
 
 def subtract_new_from_previous(polygons, row):
     """Subtract a new from existing bordered polygons."""

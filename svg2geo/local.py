@@ -4,8 +4,6 @@ Convert a 'Harn Local Map' SVG into GeoJSON format.  Currently
 only available for Cherafir.  Also read the help.
 """
 import re
-import sys
-import argparse
 import math
 import logging
 import xml
@@ -65,10 +63,10 @@ def transform(mat, x_c, y_c):
     )
     return pts
 
-def transform_r(mat, r):
+def transform_radius(mat, radius):
     """This is where the projection is 'hidden'."""
     # We do not treat ellipses!
-    return mat[0]*r / PX_100FT * 100 / FT_DEG
+    return mat[0]*radius / PX_100FT * 100 / FT_DEG
 
 def attr2transform(attr):
     """Handle transform attribute."""
@@ -376,7 +374,7 @@ def parse_clip(elem, outfiles, root):
                 {'geometry': mapping(string), 'properties': {'id': SID.get_sid(), 'type': typ}}
             )
 
-def parse_point(elem, outfiles, id=None):
+def parse_point(elem, outfiles, el_id=None):
     """Parse point and write to file."""
     x_c = y_c = w_c = h_c = 0
     typ = '-'
@@ -384,13 +382,13 @@ def parse_point(elem, outfiles, id=None):
     if elem.tag.endswith('circle'):
         x_c = float(elem.attrib['cx'])
         y_c = float(elem.attrib['cy'])
-        typ = f"radius:{transform_r(mat, float(elem.attrib['r']))};"
+        typ = f"radius:{transform_radius(mat, float(elem.attrib['r']))};"
         typ += get_attributes(elem)
     elif elem.tag.endswith('text'):
         x_c = float(elem.attrib.get('x', 0))
         y_c = float(elem.attrib.get('y', 0))
-        if id is not None:
-            typ = id + " "
+        if el_id is not None:
+            typ = el_id + " "
         typ += elem.text if elem.text is not None else ''
         for child in elem.findall('*'): # all tspan
             typ += " " + child.text
@@ -440,7 +438,28 @@ def parse_line(elem, outfiles):
     else:
         LOGGER.error("pathological:%s", SID.get_sid())
 
-def parse(args, root, outfiles, real_root, defs=False, id=None):
+def parse_image(elem, outfiles):
+    """Parse and write image frame only."""
+    line = []
+    mat = attr2transform(elem.attrib.get('transform', '-'))
+    x_1 = float(elem.attrib.get('x', 0))
+    y_1 = float(elem.attrib.get('y', 0))
+    x_2 = x_1 + float(elem.attrib.get('width', 0))
+    y_2 = y_1 + float(elem.attrib.get('height', 0))
+
+    line.append(transform(mat, x_1, y_1))
+    line.append(transform(mat, x_1, y_2))
+    line.append(transform(mat, x_2, y_2))
+    line.append(transform(mat, x_2, y_1))
+    polygon = Polygon(line)
+    SID.inc_sid()
+    typ = "image" + elem.attrib.get("id", "-")
+    outfiles.polygons.write(
+        {'geometry': mapping(polygon), 'properties': {'id': SID.get_sid(), 'type': typ}}
+    )
+
+
+def parse(args, root, outfiles, real_root, defs=False, el_id=None):
     """Parse and write everything to the files."""
     # Replace
     for elem in list(root):
@@ -458,7 +477,7 @@ def parse(args, root, outfiles, real_root, defs=False, id=None):
             if elem.attrib.get('id', '') != 'Legend':
                 parse(args, elem, outfiles, real_root, None, elem.attrib.get('id', ''))
         elif elem.tag.endswith('text') and not defs:
-            parse_point(elem, outfiles, id)
+            parse_point(elem, outfiles, el_id)
         elif elem.tag.endswith('mask') and not defs:
             pass
         elif elem.tag.endswith('clipPath') and not defs:
@@ -468,7 +487,7 @@ def parse(args, root, outfiles, real_root, defs=False, id=None):
         elif elem.tag.endswith('feFlood') and not defs:
             pass
         elif elem.tag.endswith('image') and not defs:
-            pass
+            parse_image(elem, outfiles)
         elif elem.tag.endswith('pgf') and not defs:
             pass
         elif elem.tag.endswith('feBlend') and not defs:
@@ -502,6 +521,3 @@ def main(args):
                 global PX_100FT
                 PX_100FT = (56.897 + 0.25) / 2 # (stroke-width+width)/2
                 parse(args, root, outfiles, root)
-
-if __name__ == '__main__':
-    main()
