@@ -221,3 +221,6 @@ completed relevant body, these are some reasonable calls:
     python ext2pres -i raw -o pres -A 343.40,344.41
     python ext2pres -i raw -o pres -A 344.40.2.6.8.2,344.40.2.6.12.7
     python ext2pres -i raw -o pres -s Cherafir
+
+Rivers increase in width over length at 1:1000.  They are located in a
+table *pres_atlas_polygons*.
