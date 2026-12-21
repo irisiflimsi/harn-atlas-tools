@@ -144,21 +144,21 @@ def connect_to_level(lines, connect_to, level):
           ST_Distance({geom}, ST_EndPoint(wkb_geometry)) < 2*{EPS}
         )
     """)
-    rings = sql()
-    if len(rings) > 0:
-        LOGGER.debug("- connect %s rivers", len(rings))
-    for ring in rings:
-        LOGGER.debug("- - line %s", ring[0])
-        vertex = 'start' if ring[1] < ring[2] else 'end'
+    inbounds = sql()
+    if len(inbounds) > 0:
+        LOGGER.debug("- connect %s rivers", len(inbounds))
+    for inbound in inbounds:
+        LOGGER.debug("- - line %s", inbound[0])
+        vertex = 'start' if inbound[1] < inbound[2] else 'end'
         idx = 0 if vertex == 'start' else -1
         while True:
             sql(f"""
-              SELECT ST_NPoints(wkb_geometry) FROM {lines} WHERE id = {ring[0]}
+              SELECT ST_NPoints(wkb_geometry) FROM {lines} WHERE id = {inbound[0]}
             """)
             line_length = sql()
             sql(f"""
               SELECT ST_Intersects({geom}, wkb_geometry)
-              FROM {lines} WHERE id = {ring[0]}
+              FROM {lines} WHERE id = {inbound[0]}
             """)
             intersects = sql()[0]
             if not intersects[0] or line_length[0][0] == 2:
@@ -167,25 +167,25 @@ def connect_to_level(lines, connect_to, level):
             sql(f"""
               UPDATE {lines} SET wkb_geometry =
                 ST_RemovePoint(wkb_geometry, {idx} * (1 - ST_NPoints(wkb_geometry)))
-              WHERE id = {ring[0]}
+              WHERE id = {inbound[0]}
             """)
         sql(f"""
           SELECT wkb_geometry,
             ST_ClosestPoint({geom}, ST_{vertex.capitalize()}Point(wkb_geometry))
           FROM {lines}
-          WHERE id = {ring[0]}
+          WHERE id = {inbound[0]}
         """)
         new_line = sql()
         sql(f"""
-          INSERT INTO {lines} (id, name, type, wkb_geometry)
+          INSERT INTO {lines} (id, name, type, svgid, wkb_geometry)
           VALUES (
-            nextval('serial'), '-', 'River/{level}/Mouth:{vertex}',
+            nextval('serial'), '-', 'River/{level}/Mouth:{vertex}', '',
             ST_SetPoint(
               ST_RemoveRepeatedPoints('{new_line[0][0]}'::geometry), {idx},
               '{new_line[0][1]}'::geometry
             )
           );
-          DELETE FROM {lines} WHERE id = {ring[0]}
+          DELETE FROM {lines} WHERE id = {inbound[0]}
         """)
 
     # Lakes to level (we assume no intersection of lakes)
@@ -332,6 +332,21 @@ def execute(lines):
       WHERE type LIKE '%STREAMS%' AND NOT ST_IsClosed(wkb_geometry) AND NOT (name = '-')
     """)
     LOGGER.info("Leave %s rivers", sql()[0][0])
+    LOGGER.info("Normalize")
+    sql(f"""
+      UPDATE {lines} SET wkb_geometry = ST_Reverse(wkb_geometry),
+        type = 'River/' || substring(type, '%/|"%|"/%', '|') || '/Mouth:end'
+      WHERE type LIKE 'River/%/Mouth:start'
+    """)
+
+def main(inpre):
+    """Main method."""
+
+    # Initialize
+    sql(f"CREATE TEMP SEQUENCE IF NOT EXISTS serial START 500000")
+
+    lines = f"{inpre}_lines"
+    execute(lines)
 
 def tests(inpre):
     """Test collector."""
@@ -347,15 +362,6 @@ def tests(inpre):
     test_sample_area1(lines)
     test_sample_lake_river(lines)
     test_sample_area2(lines)
-
-def main(inpre):
-    """Main method."""
-
-    # Initialize
-    sql(f"CREATE TEMP SEQUENCE IF NOT EXISTS serial START 500000")
-
-    lines = f"{inpre}_lines"
-    execute(lines)
 
 def test_unit1(lines, typ):
     """Simple tests with artificial rivers and lakes. Lakes and coast."""

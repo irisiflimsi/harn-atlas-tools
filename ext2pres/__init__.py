@@ -19,7 +19,7 @@ DBC = "user:password@dbname:localhost:25432"
 SCALE = 16
 TILE_NET_SIZE = SCALE * SCALE
 # Boundary is duplicated, i.e. ...0.256 = ...1.0
-TILE_GROSS_SIZE = 257
+TILE_GROSS_SIZE = TILE_NET_SIZE + 1
 
 # Treated as GeoTIF default value
 NO_DATA = 32767 # GeoTIF default
@@ -74,45 +74,37 @@ def read_geotiff(tile_id, band):
     patch = rasterio.open(f"height{tile_id}.tif", mode="r")
     return numpy.asarray(patch.read(band))
 
-def write_geotiff(fields, tile_id, geo_pts, geo_scale):
+def write_geotiff(field, tile_id, geo_pts, geo_scale):
     """Write the tile into a GeoTIFF."""
     LOGGER.debug("Enter write %s pts=%s scale=%s", f"height{tile_id}.tif", geo_pts, geo_scale)
     real_geo_scale = geo_scale * TILE_NET_SIZE
     patch = rasterio.open(
         f"height{tile_id}.tif", height=TILE_GROSS_SIZE, width=TILE_GROSS_SIZE,
-        driver="GTiff", count=len(fields), nodata=NO_DATA, dtype='int16', crs=None, mode="w",
+        driver="GTiff", count=1, nodata=NO_DATA, dtype='int16', crs=None, mode="w",
         transform=rasterio.transform.Affine(
             1/real_geo_scale, 0, geo_pts[0], 0, 1/real_geo_scale, geo_pts[1], 0, 0, 1
         )
     )
-    for idx, field in enumerate(fields):
-        field[field is None] = NO_DATA
-        patch.write(field, idx + 1)
+    field[field is None] = NO_DATA
+    patch.write(field, 1)
 
-def write_sql(tile, fields, tile_id, geo_pts, geo_scale):
+def write_sql(tile, field, tile_id, geo_pts, geo_scale):
     """Write the tile to Postgis."""
-    fields[0][fields[0] is None] = NO_DATA
-    fields[1][fields[1] is None] = NO_DATA
+    field[field is None] = NO_DATA
     real_geo_scale = geo_scale * TILE_NET_SIZE
     sql(f"""
       INSERT INTO {tile} (id, raster)
       SELECT '{tile_id}',
         ST_SetValues(
-          ST_SetValues(
-            ST_AddBand(
-              ST_AddBand(
-                ST_MakeEmptyRaster(
-                  {TILE_GROSS_SIZE}, {TILE_GROSS_SIZE},
-                  {geo_pts[0]}, {geo_pts[1]}, {1 / real_geo_scale}, {1 / real_geo_scale},
-                  0, 0
-                ),
-                '16BSI'::TEXT, {NO_DATA}, {NO_DATA}
-              ),
-              '16BSI'::TEXT, {NO_DATA}, {NO_DATA}
+          ST_AddBand(
+            ST_MakeEmptyRaster(
+              {TILE_GROSS_SIZE}, {TILE_GROSS_SIZE},
+              {geo_pts[0]}, {geo_pts[1]}, {1 / real_geo_scale}, {1 / real_geo_scale},
+              0, 0
             ),
-            1, 1, 1, ARRAY{numpy.array2string(fields[0], separator=",", threshold=numpy.inf)}::double precision[][]
+            '16BSI'::TEXT, {NO_DATA}, {NO_DATA}
           ),
-          2, 1, 1, ARRAY{numpy.array2string(fields[1], separator=",", threshold=numpy.inf)}::double precision[][]
+          1, 1, 1, ARRAY{numpy.array2string(field, separator=",", threshold=numpy.inf)}::double precision[][]
         )
       ON CONFLICT (id) DO UPDATE SET raster = EXCLUDED.raster
     """)
@@ -120,10 +112,23 @@ def write_sql(tile, fields, tile_id, geo_pts, geo_scale):
 def read_sql(tile, tile_id, band):
     """Read the tile from Postgis."""
     sql(f"""
-      SELECT ST_DumpValues(tile, {band})
+      SELECT ST_DumpValues(raster, {band})
       FROM {tile} WHERE id = '{tile_id}'
     """)
     result = sql()
     if len(result) < 1:
         return None
     return numpy.asarray(result[0][0])
+
+def get_rastered(geo_x, geo_y):
+    """Get a representation in raster."""
+    orast = [0, 0, 0, 0, 0, 0, 0, 0]
+    orast[0] = int(geo_x + 360) - 360
+    orast[1] = int(geo_y)
+    orast[2] = int((geo_x - orast[0]) * SCALE)
+    orast[3] = int((geo_y - orast[1]) * SCALE)
+    orast[4] = int(((geo_x - orast[0]) * SCALE - orast[2]) * SCALE)
+    orast[5] = int(((geo_y - orast[1]) * SCALE - orast[3]) * SCALE)
+    orast[6] = int((((geo_x - orast[0]) * SCALE - orast[2]) * SCALE - orast[4]) * TILE_NET_SIZE)
+    orast[7] = int((((geo_y - orast[1]) * SCALE - orast[3]) * SCALE - orast[5]) * TILE_NET_SIZE)
+    return orast

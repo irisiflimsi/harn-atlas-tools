@@ -2,7 +2,6 @@
 """
 Creates some default heights.
 """
-import random
 import logging
 import math
 import inspect
@@ -137,74 +136,10 @@ def read(tile, tile_id, geo_pts, geo_scale):
     matrix_tif = read_geotiff(tile_id, 1)
     matrix_sql = read_sql(tile, tile_id, 1)
     if matrix_tif is None and matrix_sql is not None:
-        displace = read_sql(tile, tile_id, 2)
-        write_geotiff((matrix_sql, displace), tile_id, geo_pts, geo_scale)
+        write_geotiff(matrix_sql, tile_id, geo_pts, geo_scale)
     if matrix_tif is not None and matrix_sql is None:
-        displace = read_geotiff(tile_id, 2)
-        write_sql(tile, (matrix_tif, displace), tile_id, geo_pts, geo_scale)
+        write_sql(tile, matrix_tif, tile_id, geo_pts, geo_scale)
     return matrix_tif is not None or matrix_sql is not None
-
-def init_displace(displace, randf=random.uniform, rseed=0):
-    """Initialize the (rest of the) displacement matrix."""
-    random.seed(rseed)
-    if displace[0][0] == NO_DATA:
-        displace[0][0] = 500 * randf(-1, 1)
-    if displace[TILE_GROSS_SIZE - 1][0] == NO_DATA:
-        displace[TILE_GROSS_SIZE - 1][0] = 500 * randf(-1, 1)
-    if displace[0][TILE_GROSS_SIZE - 1] == NO_DATA:
-        displace[0][TILE_GROSS_SIZE - 1] = 500 * randf(-1, 1)
-    if displace[TILE_GROSS_SIZE - 1][TILE_GROSS_SIZE - 1] == NO_DATA:
-        displace[TILE_GROSS_SIZE - 1][TILE_GROSS_SIZE - 1] = 500 * randf(-1, 1)
-    fractal(displace, (0, 0), (TILE_GROSS_SIZE - 1, TILE_GROSS_SIZE - 1), 250, randf)
-    maxi = -10000
-    mini = 10000
-    for i in range(TILE_GROSS_SIZE):
-        for j in range(TILE_GROSS_SIZE):
-            mini = min(displace[i][j], mini)
-            maxi = max(displace[i][j], maxi)
-    return displace
-
-def seed(pts):
-    """Generate a seed for an array that varies on last level."""
-    rseed = 0
-    for i in pts:
-        rseed = 1000 * rseed + i
-    return rseed
-
-def fractal(height, p_0, p_1, depth, randf):
-    """Fractalize down. Include all corners."""
-    p_t = (int((p_0[0] + p_1[0])/2), p_0[1])
-    p_b = (int((p_0[0] + p_1[0])/2), p_1[1])
-    p_l = (p_0[0], int((p_0[1] + p_1[1])/2))
-    p_r = (p_1[0], int((p_0[1] + p_1[1])/2))
-    p_m = (int((p_0[0] + p_1[0])/2), int((p_0[1] + p_1[1])/2))
-
-    if height[p_t[0]][p_t[1]] == NO_DATA:
-        height[p_t[0]][p_t[1]] = randf(-1, 1) * depth + \
-            (height[p_0[0]][p_0[1]] + height[p_1[0]][p_0[1]])/2.0
-    if height[p_b[0]][p_b[1]] == NO_DATA:
-        height[p_b[0]][p_b[1]] = randf(-1, 1) * depth + \
-            (height[p_0[0]][p_1[1]] + height[p_1[0]][p_1[1]])/2.0
-    if height[p_l[0]][p_l[1]] == NO_DATA:
-        height[p_l[0]][p_l[1]] = randf(-1, 1) * depth + \
-            (height[p_0[0]][p_0[1]] + height[p_0[0]][p_1[1]])/2.0
-    if height[p_r[0]][p_r[1]] == NO_DATA:
-        height[p_r[0]][p_r[1]] = randf(-1, 1) * depth + \
-            (height[p_1[0]][p_0[1]] + height[p_1[0]][p_1[1]])/2.0
-    if height[p_m[0]][p_m[1]] == NO_DATA:
-        height[p_m[0]][p_m[1]] = randf(-1, 1) * depth + \
-            (height[p_t[0]][p_t[1]] + height[p_b[0]][p_b[1]])/4.0 + \
-            (height[p_l[0]][p_l[1]] + height[p_r[0]][p_r[1]])/4.0
-
-    # x-diff = y-diff
-    if abs(p_0[0] - p_m[0]) >= 2:
-        fractal(height, p_0, p_m, depth/2, randf)
-    if abs(p_t[0] - p_r[0]) >= 2:
-        fractal(height, p_t, p_r, depth/2, randf)
-    if abs(p_l[0] - p_b[0]) >= 2:
-        fractal(height, p_l, p_b, depth/2, randf)
-    if abs(p_m[0] - p_1[0]) >= 2:
-        fractal(height, p_m, p_1, depth/2, randf)
 
 def eval_delta(array, i, j):
     """Maximum difference of existing array indices."""
@@ -300,39 +235,15 @@ def local_frame(tiles, pts):
     if read(tiles[2], local_id, geo_pts, TILE_NET_SIZE):
         LOGGER.info("Found %s", local_id)
         return
+
     LOGGER.info("Calculate %s", local_id)
-    displace = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), NO_DATA, numpy.float32)
-
-    # Prepare displace from already completed squares
-    left = read_geotiff(neighbor_id(Dir.LEFT, pts[0:6]), 2)
-    if left is not None:
-        displace[:, 0] = left[:, TILE_GROSS_SIZE - 1]
-    right = read_geotiff(neighbor_id(Dir.RIGHT, pts[0:6]), 2)
-    if right is not None:
-        displace[:, TILE_GROSS_SIZE - 1] = right[:, 0]
-    down = read_geotiff(neighbor_id(Dir.DOWN, pts[0:6]), 2)
-    if down is not None:
-        displace[0, :] = down[TILE_GROSS_SIZE - 1, :]
-    top = read_geotiff(neighbor_id(Dir.TOP, pts[0:6]), 2)
-    if top is not None:
-        displace[TILE_GROSS_SIZE - 1, :] = top[0, :]
-
-    LOGGER.debug("left %s", displace[0, :])
-    LOGGER.debug("right %s", displace[TILE_GROSS_SIZE - 1, :])
-    LOGGER.debug("down %s", displace[:, 0])
-    LOGGER.debug("top %s", displace[:, TILE_GROSS_SIZE - 1])
-
-    # Fill remainder
-    displace = init_displace(displace, rseed=seed(pts))
-    LOGGER.debug("random %s", displace)
-
     domain_id = ".".join([str(p) for p in pts[0:4]])
     domain_field = read_geotiff(domain_id, 1)
-    field = local_calc(domain_field, pts, displace)
-    write_sql(tiles[2], (field, displace), local_id, geo_pts, TILE_NET_SIZE)
-    write_geotiff((field, displace), local_id, geo_pts, TILE_NET_SIZE)
+    field = local_calc(domain_field, pts)
+    write_sql(tiles[2], field, local_id, geo_pts, TILE_NET_SIZE)
+    write_geotiff(field, local_id, geo_pts, TILE_NET_SIZE)
 
-def local_calc(domain_field, pts, displace):
+def local_calc(domain_field, pts):
     """Calculate the domain height field."""
     LOGGER.info(
         "Make local tile starting at [%s,%s,%s,%s,%s,%s]",
@@ -350,9 +261,8 @@ def local_calc(domain_field, pts, displace):
         while ras_y < TILE_GROSS_SIZE:
             ras_dy = int((geo_y - pts[1] - pts[3] / SCALE) * SCALE * TILE_NET_SIZE)
             frac_ly = (geo_y - pts[1] - pts[3] / SCALE) * SCALE * TILE_NET_SIZE - ras_dy
-            fract_h = displace[ras_y][ras_x] / 1000
             avg = weighted_average(domain_field, (ras_dy, ras_dx), (1 - frac_ly, 1 - frac_lx))
-            field[ras_y][ras_x] = avg + fract_h * LOCAL_DEV_H
+            field[ras_y][ras_x] = avg
             geo_y += 1 / TILE_NET_SIZE / TILE_NET_SIZE
             ras_y += 1
         geo_x += 1 / TILE_NET_SIZE / TILE_NET_SIZE
@@ -378,39 +288,15 @@ def domain_frame(tiles, pts):
     if read(tiles[1], domain_id, geo_pts, SCALE):
         LOGGER.info("Found %s", domain_id)
         return
+
     LOGGER.info("Calculate %s", domain_id)
-    displace = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), NO_DATA, numpy.float32)
-
-    # Prepare displace from already completed squares
-    left = read_geotiff(neighbor_id(Dir.LEFT, pts[0:4]), 2)
-    if left is not None:
-        displace[:, 0] = left[:, TILE_GROSS_SIZE - 1]
-    right = read_geotiff(neighbor_id(Dir.RIGHT, pts[0:4]), 2)
-    if right is not None:
-        displace[0, TILE_GROSS_SIZE - 1] = right[:, 0]
-    down = read_geotiff(neighbor_id(Dir.DOWN, pts[0:4]), 2)
-    if down is not None:
-        displace[0, :] = down[TILE_GROSS_SIZE - 1, :]
-    top = read_geotiff(neighbor_id(Dir.TOP, pts[0:4]), 2)
-    if top is not None:
-        displace[TILE_GROSS_SIZE - 1, :] = top[0, :]
-
-    LOGGER.debug("left %s", displace[0, :])
-    LOGGER.debug("right %s", displace[TILE_GROSS_SIZE - 1, :])
-    LOGGER.debug("down %s", displace[:, 0])
-    LOGGER.debug("top %s", displace[:, TILE_GROSS_SIZE - 1])
-
-    # Fill remainder
-    displace = init_displace(displace, rseed=seed(pts))
-    LOGGER.debug("random %s", displace)
-
     atlas_id = ".".join([str(p) for p in pts[0:2]])
     atlas_field = read_geotiff(atlas_id, 1)
-    field = domain_calc(atlas_field, pts, displace)
-    write_sql(tiles[1], (field, displace), domain_id, geo_pts, SCALE)
-    write_geotiff((field, displace), domain_id, geo_pts, SCALE)
+    field = domain_calc(atlas_field, pts)
+    write_sql(tiles[1], field, domain_id, geo_pts, SCALE)
+    write_geotiff(field, domain_id, geo_pts, SCALE)
 
-def domain_calc(atlas_field, pts, displace):
+def domain_calc(atlas_field, pts):
     """Calculate the domain height field."""
     LOGGER.info("Make domain tile for [%s,%s,%s,%s]", pts[0], pts[1], pts[2], pts[3])
     field = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), NO_DATA, numpy.float32)
@@ -426,9 +312,8 @@ def domain_calc(atlas_field, pts, displace):
             LOGGER.debug("latitude at %s", geo_y)
             ras_ay = int((geo_y - pts[1]) * TILE_NET_SIZE)
             frac_dy = (geo_y - pts[1]) * TILE_NET_SIZE - ras_ay
-            fract_h = displace[ras_y][ras_x] / 1000
             avg = weighted_average(atlas_field, (ras_ay, ras_ax), (1 - frac_dy, 1 - frac_dx))
-            field[ras_y][ras_x] = avg + fract_h * DOMAIN_DEV_H
+            field[ras_y][ras_x] = avg
             geo_y += 1 / TILE_NET_SIZE / SCALE
             ras_y += 1
         geo_x += 1 / TILE_NET_SIZE / SCALE
@@ -445,9 +330,6 @@ def atlas_create(polygons, points, tiles, lb_a, ru_a):
         level = "local"
     LOGGER.info("Create tile on %s level", level)
 
-    # Normalize
-    lb_a[0] = (lb_a[0] + 180) % 360 - 180
-    ru_a[0] = (ru_a[0] + 180) % 360 - 180
     for pta_lon in range(int(lb_a[0]), int(ru_a[0]) + 1):
         for pta_lat in range(int(lb_a[1]), int(ru_a[1]) + 1):
             atlas_frame(tiles, polygons, points, (pta_lon, pta_lat))
@@ -462,36 +344,11 @@ def atlas_frame(tiles, polygons, points, pts):
         LOGGER.info("Found %s", atlas_id)
         return
     LOGGER.info("Calculate %s", atlas_id)
-    displace = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), NO_DATA, numpy.float32)
+    field = atlas_calc(polygons, points, pts)
+    write_sql(tiles[0], field, atlas_id, geo_pts, 1)
+    write_geotiff(field, atlas_id, geo_pts, 1)
 
-    # Prepare displace from already completed squares
-    left = read_geotiff(neighbor_id(Dir.LEFT, pts[0:2]), 2)
-    if left is not None:
-        displace[:, 0] = left[:, TILE_GROSS_SIZE - 1]
-    right = read_geotiff(neighbor_id(Dir.RIGHT, pts[0:2]), 2)
-    if right is not None:
-        displace[:, TILE_GROSS_SIZE - 1] = right[:, 0]
-    down = read_geotiff(neighbor_id(Dir.DOWN, pts[0:2]), 2)
-    if down is not None:
-        displace[0, :] = down[TILE_GROSS_SIZE - 1, :]
-    top = read_geotiff(neighbor_id(Dir.TOP, pts[0:2]), 2)
-    if top is not None:
-        displace[TILE_GROSS_SIZE - 1, :] = top[0, :]
-
-    LOGGER.debug("left %s", displace[0, :])
-    LOGGER.debug("right %s", displace[TILE_GROSS_SIZE - 1, :])
-    LOGGER.debug("down %s", displace[:, 0])
-    LOGGER.debug("top %s", displace[:, TILE_GROSS_SIZE - 1])
-
-    # Fill remainder
-    displace = init_displace(displace, rseed=seed(pts))
-    LOGGER.debug("random %s", displace)
-
-    (field, dist) = atlas_calc(polygons, points, pts, displace)
-#    write_sql(tiles[0], (field, displace), atlas_id, geo_pts, 1)
-    write_geotiff((field, displace, dist), atlas_id, geo_pts, 1)
-
-def atlas_calc(polygons, points, pts, displace):
+def atlas_calc(polygons, points, pts):
     """Calculate the atlas height field."""
     partitions = get_partitions(polygons, points, [pts[0], pts[1], pts[0] + 1, pts[1] + 1])
     field = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), NO_DATA, numpy.float32)
@@ -504,10 +361,9 @@ def atlas_calc(polygons, points, pts, displace):
         geo_y = pts[1]
         ras_y = 0
         while ras_y < TILE_GROSS_SIZE:
-            fract_h = displace[ras_y][ras_x] / 1000
             avg_dist = handle_partitions(polygons, points, partitions, [geo_x, geo_y])
             dist[ras_y][ras_x] = int(1000 * avg_dist[1])
-            field[ras_y][ras_x] = avg_dist[0] + fract_h * min(1, 100 * avg_dist[1]) * ATLAS_DEV_H
+            field[ras_y][ras_x] = avg_dist[0]
             geo_y += 1 / TILE_NET_SIZE
             ras_y += 1
         geo_x += 1 / TILE_NET_SIZE
@@ -528,12 +384,14 @@ def main(inpre, outpre, lb_a, ru_a):
     ext2pres.CONNECT.commit()
     # Constraints? SELECT AddRasterConstraints('{raster}'::name, 'raster'::name, ...);
 
+    # Normalize
+    lb_a[0] = (lb_a[0] + 180) % 360 - 180
+    ru_a[0] = (ru_a[0] + 180) % 360 - 180
+
     atlas_create(polygons, points, rasters, lb_a, ru_a)
 
 def tests():
     """Tests."""
-    seed_tests()
-    fractal_tests()
     neighbor_tests1()
     neighbor_tests2()
     neighbor_tests3()
@@ -543,84 +401,6 @@ def tests():
     side_tests1()
     side_tests2()
     calc_bary_test()
-#    manual_test()
-
-def seed_tests():
-    """Test different seeds at lowest level."""
-    num_tests = 0
-
-    num_tests += 1
-    s_1 = seed((-10, -10, 10, 10, 0, 0))
-    s_2 = seed((-10, -10, 10, 10, 0, 1))
-    s_3 = seed((-10, -10, 10, 10, 0, 2))
-
-    s_5 = seed((-10, -10, 10, 10, 1, 0))
-    s_6 = seed((-10, -10, 10, 10, 2, 0))
-
-    assert(s_1 != s_2 and s_2 != s_3 and s_1 != s_3)
-    assert(s_1 != s_5 and s_5 != s_6 and s_1 != s_6)
-    assert(s_2 != s_5 and s_2 != s_6 and s_3 != s_5 and s_3 != s_6)
-
-    num_tests += 1
-    s_1 = seed((-10, -10, 0, 0))
-    s_2 = seed((-10, -10, 0, 1))
-    s_3 = seed((-10, -10, 0, 2))
-
-    s_5 = seed((-10, -10, 1, 0))
-    s_6 = seed((-10, -10, 2, 0))
-
-    assert(s_1 != s_2 and s_2 != s_3 and s_1 != s_3)
-    assert(s_1 != s_5 and s_5 != s_6 and s_1 != s_6)
-    assert(s_2 != s_5 and s_2 != s_6 and s_3 != s_5 and s_3 != s_6)
-
-    num_tests += 1
-    s_1 = seed((0, 0))
-    s_2 = seed((0, 1))
-    s_3 = seed((0, 2))
-
-    s_5 = seed((1, 0))
-    s_6 = seed((2, 0))
-
-    assert(s_1 != s_2 and s_2 != s_3 and s_1 != s_3)
-    assert(s_1 != s_5 and s_5 != s_6 and s_1 != s_6)
-    assert(s_2 != s_5 and s_2 != s_6 and s_3 != s_5 and s_3 != s_6)
-
-    print(f"> {inspect.stack()[0][3]}: {num_tests} tests passed")
-
-def fractal_tests():
-    """Fractal simple tests."""
-    num_tests = 0
-
-    num_tests += 1
-    field = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), NO_DATA, numpy.float32)
-    field = init_displace(field, lambda x, y: x)
-    for i in range(TILE_GROSS_SIZE):
-        for j in range(TILE_GROSS_SIZE):
-            assert (field[i][j] >= -1164.0625 and field[i][j] <= 1164.0625)
-    assert any([
-        field[i][j] > 1160 or field[i][j] < -1160
-        for i in range(TILE_GROSS_SIZE) for j in range(TILE_GROSS_SIZE)
-    ])
-
-    num_tests += 1
-    field = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), NO_DATA, numpy.float32)
-    field = init_displace(field, lambda x, y: y)
-    for i in range(TILE_GROSS_SIZE):
-        for j in range(TILE_GROSS_SIZE):
-            assert (field[i][j] >= -1164.0625 and field[i][j] <= 1164.0625)
-    assert any([
-        field[i][j] > 1160 or field[i][j] < -1160
-        for i in range(TILE_GROSS_SIZE) for j in range(TILE_GROSS_SIZE)
-    ])
-
-    num_tests += 1
-    field = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), NO_DATA, numpy.float32)
-    field = init_displace(field, lambda x, y: 0)
-    for i in range(TILE_GROSS_SIZE):
-        for j in range(TILE_GROSS_SIZE):
-            assert field[i][j] == 0
-
-    print(f"> {inspect.stack()[0][3]}: {num_tests} tests passed")
 
 def neighbor_tests1():
     """Neighbor_id arithmetic atlas."""
@@ -721,7 +501,6 @@ def neighbor_tests3():
 
 def interpolation_tests1():
     """Interpolation on domain level."""
-    displace = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     num_tests = 0
 
     # i domain
@@ -730,7 +509,7 @@ def interpolation_tests1():
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             atlas[j, i] = i
-    domain = domain_calc(atlas, (0, 0, 0, 0), displace)
+    domain = domain_calc(atlas, (0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(domain[j][i], i/16)
@@ -741,7 +520,7 @@ def interpolation_tests1():
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             atlas[j, i] = j
-    domain = domain_calc(atlas, (0, 0, 0, 0), displace)
+    domain = domain_calc(atlas, (0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(domain[j][i], j/16)
@@ -750,7 +529,6 @@ def interpolation_tests1():
 
 def interpolation_tests2():
     """Interpolation on domain and local level."""
-    displace = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     num_tests = 0
 
     # i*j domain
@@ -759,7 +537,7 @@ def interpolation_tests2():
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             atlas[j, i] = i*j
-    domain = domain_calc(atlas, (0, 0, 0, 0), displace)
+    domain = domain_calc(atlas, (0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(domain[j][i], i/16 * j/16)
@@ -770,7 +548,7 @@ def interpolation_tests2():
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             domain[j, i] = j+i
-    local = local_calc(domain, (0, 0, 0, 0, 0, 0), displace)
+    local = local_calc(domain, (0, 0, 0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(local[j][i], i/16 + j/16)
@@ -779,7 +557,6 @@ def interpolation_tests2():
 
 def interpolation_tests3():
     """Interpolation on local level."""
-    displace = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     num_tests = 0
 
     # i local
@@ -788,7 +565,7 @@ def interpolation_tests3():
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             domain[j, i] = i
-    local = local_calc(domain, (0, 0, 0, 0, 0, 0), displace)
+    local = local_calc(domain, (0, 0, 0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(local[j][i], i/16)
@@ -799,7 +576,7 @@ def interpolation_tests3():
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             domain[j, i] = j
-    local = local_calc(domain, (0, 0, 0, 0, 0, 0), displace)
+    local = local_calc(domain, (0, 0, 0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(local[j][i], j/16)
@@ -808,14 +585,13 @@ def interpolation_tests3():
 
 def side_tests1():
     """Neighbor effects."""
-    displace = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     num_tests = 0
 
     # left local
     num_tests += 1
     domain = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     domain[0, :] = 1
-    local = local_calc(domain, (0, 0, 0, 0, 0, 0), displace)
+    local = local_calc(domain, (0, 0, 0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(local[j][i], max(0, 1 - j/16))
@@ -824,7 +600,7 @@ def side_tests1():
     num_tests += 1
     domain = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     domain[TILE_GROSS_SIZE - 1, :] = 1
-    local = local_calc(domain, (0, 0, 0, 0, 0, 0), displace)
+    local = local_calc(domain, (0, 0, 0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(local[j][i], max(0, j/16 - TILE_NET_SIZE + 16))
@@ -833,7 +609,7 @@ def side_tests1():
     num_tests += 1
     domain = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     domain[:, 0] = 1
-    local = local_calc(domain, (0, 0, 0, 0, 0, 0), displace)
+    local = local_calc(domain, (0, 0, 0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(local[j][i], max(0, 1 - i/16))
@@ -842,7 +618,7 @@ def side_tests1():
     num_tests += 1
     domain = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     domain[:, TILE_GROSS_SIZE - 1] = 1
-    local = local_calc(domain, (0, 0, 0, 0, 0, 0), displace)
+    local = local_calc(domain, (0, 0, 0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(local[j][i], max(0, i/16 - TILE_NET_SIZE + 16))
@@ -851,14 +627,13 @@ def side_tests1():
 
 def side_tests2():
     """Neighbor effects."""
-    displace = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     num_tests = 0
 
     # left domain
     num_tests += 1
     domain = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     domain[0, :] = 1
-    domain = domain_calc(domain, (0, 0, 0, 0, 0, 0), displace)
+    domain = domain_calc(domain, (0, 0, 0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(domain[j][i], max(0, 1 - j/16))
@@ -867,7 +642,7 @@ def side_tests2():
     num_tests += 1
     domain = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     domain[TILE_GROSS_SIZE - 1, :] = 1
-    domain = domain_calc(domain, (0, 0, 0, 0, 0, 0), displace)
+    domain = domain_calc(domain, (0, 0, 0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(domain[j][i], max(0, j/16 - TILE_NET_SIZE + 16))
@@ -876,7 +651,7 @@ def side_tests2():
     num_tests += 1
     domain = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     domain[:, 0] = 1
-    domain = domain_calc(domain, (0, 0, 0, 0, 0, 0), displace)
+    domain = domain_calc(domain, (0, 0, 0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(domain[j][i], max(0, 1 - i/16))
@@ -885,7 +660,7 @@ def side_tests2():
     num_tests += 1
     domain = numpy.full((TILE_GROSS_SIZE, TILE_GROSS_SIZE), 0, numpy.float32)
     domain[:, TILE_GROSS_SIZE - 1] = 1
-    domain = domain_calc(domain, (0, 0, 0, 0, 0, 0), displace)
+    domain = domain_calc(domain, (0, 0, 0, 0, 0, 0))
     for i in range(TILE_GROSS_SIZE):
         for j in range(TILE_GROSS_SIZE):
             assert math.isclose(domain[j][i], max(0, i/16 - TILE_NET_SIZE + 16))
@@ -915,16 +690,3 @@ def calc_bary_test():
     assert calc_bary([['1000', 1]], 2, -1000) == (1000 - 1000, 2/2)
 
     print(f"> {inspect.stack()[0][3]}: {num_tests} tests passed")
-
-def manual_test():
-    """Prepare a height field and then eyeball."""
-#    sql(f"""
-#      INSERT INTO raw_polygons (id, type, wkb_geometry) VALUES
-#        (10001, '1500', ST_Buffer('POINT(0 0)'::geometry, 0.01, 2))
-#        (10002, '1000', ST_Buffer('POINT(0 0)'::geometry, 0.05, 2));
-#        (10003, '500', ST_Buffer('POINT(0 0)'::geometry, 0.1, 2));
-#        (10004, '0', ST_Buffer('POINT(0 0)'::geometry, 0.5, 2));
-#    """)
-    ext2pres.CONNECT.commit()
-    rasters = [f"pres_atlas_rasters", f"pres_domain_rasters", f"pres_local_rasters"]
-    atlas_create("raw_polygons", "raw_points", rasters, [-1, -1, 14, 14], [0, 0, 2, 2])

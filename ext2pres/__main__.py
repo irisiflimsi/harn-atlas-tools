@@ -7,6 +7,7 @@ import logging
 import argparse
 import re
 import sys
+import ext2pres.river
 import ext2pres.raster
 import ext2pres.localraster
 
@@ -62,10 +63,12 @@ def main():
     logging.basicConfig(
         level=args.loglevel, format='%(relativeCreated).0f %(name)s:%(lineno)d %(message)s'
     )
+    logging.getLogger("rasterio").setLevel(logging.WARNING)
 
     if args.test:
-#        ext2pres.raster.tests()
+        ext2pres.raster.tests()
         ext2pres.localraster.tests()
+        ext2pres.river.tests(args.inpre, args.outpre)
         return
 
     outpre = args.outpre
@@ -108,9 +111,11 @@ def main():
       CREATE TABLE IF NOT EXISTS {outpre}_local_rasters (id text primary key, raster raster);
       CREATE INDEX IF NOT EXISTS {outpre}_local_rasters_idx ON {outpre}_local_rasters
         USING GIST(ST_Envelope(raster));
+      CREATE TABLE IF NOT EXISTS {outpre}_atlas_polygons (id integer primary key, type text, geom geometry(Polygon));
     """)
 
     ext2pres.raster.main(args.inpre, outpre, lb_a, ru_a)
+    ext2pres.river.main(args.inpre, outpre, lb_a, ru_a)
     ext2pres.CONNECT.commit()
 
 if __name__ == '__main__':

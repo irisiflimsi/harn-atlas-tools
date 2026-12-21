@@ -8,7 +8,7 @@ import math
 import inspect
 import rasterio
 import numpy
-from ext2pres import sql, calc_bary, read_geotiff, write_geotiff, write_sql
+from ext2pres import sql, calc_bary, read_geotiff, write_geotiff, write_sql, get_rastered
 from ext2pres import NO_DATA, TILE_NET_SIZE, TILE_GROSS_SIZE, SCALE
 from ext2pres.raster import LOCAL_DEV_H, neighbor_id, Dir
 
@@ -272,7 +272,7 @@ def update_tiles(out_loc_tiles, out_dom_tiles, outpre, write_db):
             int(pts[0]) + int(pts[2]) / SCALE + int(pts[4]) / SCALE / SCALE,
             int(pts[1]) + int(pts[3]) / SCALE + int(pts[5]) / SCALE / SCALE
         )
-        write_geotiff((out_loc_tiles[out_loc_id],), out_loc_id, geo_pts, SCALE * SCALE)
+        write_geotiff(out_loc_tiles[out_loc_id], out_loc_id, geo_pts, SCALE * SCALE)
         if write_db:
             write_sql(
                 f"{outpre}_local_rasters", out_loc_tiles[out_loc_id],
@@ -286,25 +286,12 @@ def update_tiles(out_loc_tiles, out_dom_tiles, outpre, write_db):
             int(pts[0]) + int(pts[2]) / SCALE,
             int(pts[1]) + int(pts[3]) / SCALE
         )
-        write_geotiff((out_dom_tiles[out_dom_id],), out_dom_id, geo_pts, SCALE)
+        write_geotiff(out_dom_tiles[out_dom_id], out_dom_id, geo_pts, SCALE)
         if write_db:
             write_sql(
                 f"{outpre}_domain_rasters", out_dom_tiles[out_dom_id],
                 out_dom_id, geo_pts, SCALE
             )
-
-def get_rastered(geo_x, geo_y):
-    """Get a representation in raster."""
-    orast = [0, 0, 0, 0, 0, 0, 0, 0]
-    orast[0] = int(geo_x + 360) - 360
-    orast[1] = int(geo_y)
-    orast[2] = int((geo_x - orast[0]) * SCALE)
-    orast[3] = int((geo_y - orast[1]) * SCALE)
-    orast[4] = int(((geo_x - orast[0]) * SCALE - orast[2]) * SCALE)
-    orast[5] = int(((geo_y - orast[1]) * SCALE - orast[3]) * SCALE)
-    orast[6] = int((((geo_x - orast[0]) * SCALE - orast[2]) * SCALE - orast[4]) * TILE_NET_SIZE)
-    orast[7] = int((((geo_y - orast[1]) * SCALE - orast[3]) * SCALE - orast[5]) * TILE_NET_SIZE)
-    return orast
 
 def get_alpha(rdx, rdy):
     "Get smooth alpa as rdx or rdy -> 0, 1."""
@@ -380,18 +367,18 @@ def propagate_test():
     geo_y = 0 + (0 + (15 + 100 / 256) / 16) / 16
     # 0.0.15.100 - 0.1.0.64
     geo_x = 0 + (0 + (15 + 200 / 256) / 16) / 16
-    write_geotiff((ofld,), "0.0.0.0.15.14", (geo_x, geo_y), 256)
-    write_geotiff((ofld,), "0.0.0.0.15.15", (geo_x, geo_y), 256)
-    write_geotiff((ofld,), "0.0.0.1.15.0", (geo_x, geo_y), 256)
-    write_geotiff((ofld,), "0.0.0.1.15.1", (geo_x, geo_y), 256)
-    write_geotiff((ofld,), "0.0.1.0.0.14", (geo_x, geo_y), 256)
-    write_geotiff((ofld,), "0.0.1.0.0.15", (geo_x, geo_y), 256)
-    write_geotiff((ofld,), "0.0.1.1.0.0", (geo_x, geo_y), 256)
-    write_geotiff((ofld,), "0.0.1.1.0.1", (geo_x, geo_y), 256)
-    write_geotiff((ofld,), "0.0.0.0", (geo_x, geo_y), 16)
-    write_geotiff((ofld,), "0.0.1.0", (geo_x, geo_y), 16)
-    write_geotiff((ofld,), "0.0.0.1", (geo_x, geo_y), 16)
-    write_geotiff((ofld,), "0.0.1.1", (geo_x, geo_y), 16)
+    write_geotiff(ofld, "0.0.0.0.15.14", (geo_x, geo_y), 256)
+    write_geotiff(ofld, "0.0.0.0.15.15", (geo_x, geo_y), 256)
+    write_geotiff(ofld, "0.0.0.1.15.0", (geo_x, geo_y), 256)
+    write_geotiff(ofld, "0.0.0.1.15.1", (geo_x, geo_y), 256)
+    write_geotiff(ofld, "0.0.1.0.0.14", (geo_x, geo_y), 256)
+    write_geotiff(ofld, "0.0.1.0.0.15", (geo_x, geo_y), 256)
+    write_geotiff(ofld, "0.0.1.1.0.0", (geo_x, geo_y), 256)
+    write_geotiff(ofld, "0.0.1.1.0.1", (geo_x, geo_y), 256)
+    write_geotiff(ofld, "0.0.0.0", (geo_x, geo_y), 16)
+    write_geotiff(ofld, "0.0.1.0", (geo_x, geo_y), 16)
+    write_geotiff(ofld, "0.0.0.1", (geo_x, geo_y), 16)
+    write_geotiff(ofld, "0.0.1.1", (geo_x, geo_y), 16)
     modify("", ifld, (geo_x, geo_y), (100, 200), False)
 
     propagate_test_local()
