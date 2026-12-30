@@ -4,6 +4,7 @@ Constructor artifact. See __main__.py for package docs.
 """
 import os
 import logging
+from enum import Enum
 import math
 import numpy
 import rasterio
@@ -36,6 +37,13 @@ CURSOR = CONNECT.cursor()
 
 LOGGER = logging.getLogger(__name__)
 
+class Dir(Enum):
+    """Direction."""
+    LEFT = 1
+    RIGHT = 2
+    TOP = 3
+    DOWN = 4
+
 def sql(*args):
     """Shorthand for execute and fetchall."""
     if len(args) > 0:
@@ -65,6 +73,15 @@ def calc_bary(hdpts, diam, deviation):
                 dsum = math.inf
                 break
     return (hsum, 1/dsum)
+
+def geo_delta(scale):
+    """Get the delta for scale."""
+    if scale == "atlas":
+        return 1 / TILE_NET_SIZE
+    if scale == "domain":
+        return 1 / TILE_NET_SIZE / SCALE
+    # "local"
+    return 1 / TILE_NET_SIZE / TILE_NET_SIZE
 
 def read_geotiff(tile_id, band):
     """Read the tile from GeoTIFF."""
@@ -132,3 +149,41 @@ def get_rastered(geo_x, geo_y):
     orast[6] = int((((geo_x - orast[0]) * SCALE - orast[2]) * SCALE - orast[4]) * TILE_NET_SIZE)
     orast[7] = int((((geo_y - orast[1]) * SCALE - orast[3]) * SCALE - orast[5]) * TILE_NET_SIZE)
     return orast
+
+# pylint: disable=locally-disabled,too-many-branches
+def neighbor_id(direction: Dir, pts):
+    """Generate neighbor id."""
+    if isinstance(pts, str):
+        pts = [int(p) for p in pts.split(".")]
+    cut = (SCALE - 1, SCALE - 1)
+    if direction == Dir.LEFT:
+        delta = (0, 0, 0, 0, -1, 0)
+        if len(pts) == 6 and pts[4] == 0 or \
+           len(pts) == 4:
+            delta = (0, 0, -1, 0, SCALE - 1, 0)
+        if all(pts[2*i] == 0 for i in range(1, int(len(pts) / 2))):
+            delta = (-1, 0, SCALE - 1, 0, SCALE - 1, 0)
+    if direction == Dir.RIGHT:
+        delta = (0, 0, 0, 0, 1, 0)
+        if len(pts) == 6 and pts[4] == SCALE - 1 or \
+           len(pts) == 4:
+            delta = (0, 0, 1, 0, 1 - SCALE, 0)
+        if all(pts[2*i] == cut[i - 1] for i in range(1, int(len(pts) / 2))):
+            delta = (1, 0, 1 - SCALE, 0, 1 - SCALE, 0)
+    if direction == Dir.DOWN:
+        delta = (0, 0, 0, 0, 0, -1)
+        if len(pts) == 6 and pts[5] == 0 or \
+           len(pts) == 4:
+            delta = (0, 0, 0, -1, 0, SCALE - 1)
+        if all(pts[2*i + 1] == 0 for i in range(1, int(len(pts) / 2))):
+            delta = (0, -1, 0, SCALE - 1, 0, SCALE - 1)
+    if direction == Dir.TOP:
+        delta = (0, 0, 0, 0, 0, 1)
+        if len(pts) == 6 and pts[5] == SCALE - 1 or \
+           len(pts) == 4:
+            delta = (0, 0, 0, 1, 0, 1 - SCALE)
+        if all(pts[2*i + 1] == cut[i - 1] for i in range(1, int(len(pts) / 2))):
+            delta = (0, 1, 0, 1 - SCALE, 0, 1 - SCALE)
+    rpts = [sum(direction) for direction in zip(pts, delta)]
+    rpts[0] = (rpts[0] + 180) % 360 - 180
+    return ".".join([str(direction) for direction in rpts])

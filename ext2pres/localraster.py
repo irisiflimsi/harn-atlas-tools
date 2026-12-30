@@ -10,7 +10,7 @@ import rasterio
 import numpy
 from ext2pres import sql, calc_bary, read_geotiff, write_geotiff, write_sql, get_rastered
 from ext2pres import NO_DATA, TILE_NET_SIZE, TILE_GROSS_SIZE, SCALE
-from ext2pres.raster import LOCAL_DEV_H, neighbor_id, Dir
+from ext2pres.raster import LOCAL_DEV_H, neighbor_id, Dir, get_covered
 
 LOGGER = logging.getLogger(__name__)
 
@@ -47,12 +47,7 @@ def handle_partitions(polygons, partitions, pts):
     """Handle all partitions for a single point."""
     for partition in partitions:
         for pline in partition:
-            sql(f"""
-              SELECT ST_Covers(wkb_geometry, 'POINT({pts[0]} {pts[1]})'::geometry)
-              FROM {polygons}
-              WHERE id = {pline['base']}
-            """)
-            if sql()[0][0]:
+            if get_covered(pts, pline, polygons):
                 hole_c = f"id IN ({','.join([str(p) for p in pline['holes']])})"
                 if hole_c.endswith('()'):
                     hole_c = "FALSE"
@@ -151,15 +146,19 @@ def modify(outpre, in_loc_tile, geo, in_loc_tile_dim, write_db=True):
         while ras_loc_xy[1] < 3 * in_loc_tile_dim[1]:
             out_loc_ida = get_rastered(geo_xy[0], geo_xy[1])
             out_loc_id = ".".join([str(p) for p in out_loc_ida[0:6]])
-            in_ras_loc_x = min(max(0, ras_loc_xy[0] - in_loc_tile_dim[0]), in_loc_tile_dim[0] - 1)
-            in_ras_loc_y = min(max(0, ras_loc_xy[1] - in_loc_tile_dim[1]), in_loc_tile_dim[1] - 1)
-            deltax = abs(ras_loc_xy[0] - in_loc_tile_dim[0] - in_ras_loc_x) # dx <= dim0
-            deltay = abs(ras_loc_xy[1] - in_loc_tile_dim[1] - in_ras_loc_y) # dy <= dim1
-            alpha = get_alpha(deltax / in_loc_tile_dim[0], deltay / in_loc_tile_dim[1])
+            in_ras_loc_xy = (
+                min(max(0, ras_loc_xy[0] - in_loc_tile_dim[0]), in_loc_tile_dim[0] - 1),
+                min(max(0, ras_loc_xy[1] - in_loc_tile_dim[1]), in_loc_tile_dim[1] - 1)
+            )
+            delta_xy = (
+                abs(ras_loc_xy[0] - in_loc_tile_dim[0] - in_ras_loc_xy[0]), # dx <= dim0
+                abs(ras_loc_xy[1] - in_loc_tile_dim[1] - in_ras_loc_xy[1]) # dy <= dim1
+            )
+            alpha = get_alpha(delta_xy[0] / in_loc_tile_dim[0], delta_xy[1] / in_loc_tile_dim[1])
             if out_loc_id not in out_loc_tiles:
                 LOGGER.info("need local %s", out_loc_id)
                 out_loc_tiles[out_loc_id] = read_geotiff(out_loc_id, 1)
-            value = in_loc_tile[in_ras_loc_y][in_ras_loc_x] * (1 - alpha) + \
+            value = in_loc_tile[in_ras_loc_xy[1]][in_ras_loc_xy[0]] * (1 - alpha) + \
                 out_loc_tiles[out_loc_id][out_loc_ida[7]][out_loc_ida[6]] * alpha
             out_loc_tiles[out_loc_id][out_loc_ida[7]][out_loc_ida[6]] = value
 
@@ -173,16 +172,17 @@ def modify(outpre, in_loc_tile, geo, in_loc_tile_dim, write_db=True):
                     (TILE_NET_SIZE, TILE_NET_SIZE, SCALE, SCALE), NO_DATA, numpy.float32
                 )
                 out_dom_dims[out_dom_id] = [TILE_GROSS_SIZE, TILE_GROSS_SIZE, 0, 0]
-            dom_y = out_loc_ida[5] * SCALE + int(out_loc_ida[7] / SCALE)
-            dom_x = out_loc_ida[4] * SCALE + int(out_loc_ida[6] / SCALE)
-            ras_dom_y = out_loc_ida[7] % SCALE
-            ras_dom_x = out_loc_ida[6] % SCALE
-            in_dom_tiles[out_dom_id][dom_y][dom_x][ras_dom_y][ras_dom_x] = value
+            dom_xy = (
+                out_loc_ida[4] * SCALE + int(out_loc_ida[6] / SCALE),
+                out_loc_ida[5] * SCALE + int(out_loc_ida[7] / SCALE)
+            )
+            ras_dom_xy = (out_loc_ida[6] % SCALE, out_loc_ida[7] % SCALE)
+            in_dom_tiles[out_dom_id][dom_xy[1]][dom_xy[0]][ras_dom_xy[1]][ras_dom_xy[0]] = value
             out_dom_dims[out_dom_id] = [
-                min(out_dom_dims[out_dom_id][0], dom_y),
-                min(out_dom_dims[out_dom_id][1], dom_x),
-                max(out_dom_dims[out_dom_id][2], dom_y + 1),
-                max(out_dom_dims[out_dom_id][3], dom_x + 1)
+                min(out_dom_dims[out_dom_id][0], dom_xy[1]),
+                min(out_dom_dims[out_dom_id][1], dom_xy[0]),
+                max(out_dom_dims[out_dom_id][2], dom_xy[1] + 1),
+                max(out_dom_dims[out_dom_id][3], dom_xy[0] + 1)
             ]
 
             geo_xy[1] += 1 / TILE_NET_SIZE / SCALE / SCALE

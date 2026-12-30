@@ -223,4 +223,7 @@ completed relevant body, these are some reasonable calls:
     python ext2pres -i raw -o pres -s Cherafir
 
 Rivers increase in width over length at 1:1000.  They are located in a
-table *pres_atlas_polygons*.
+table *pres_atlas_polygons*.  TIFF rasters are modified to "engrave"
+rivers.  The river depth is the square root of its width and the
+engraving is twice depth with the same (imaginary) triangular profile
+the river has.  Lakes take their engraving from the outflow river.

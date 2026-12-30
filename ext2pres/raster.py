@@ -5,18 +5,11 @@ Creates some default heights.
 import logging
 import math
 import inspect
-from enum import Enum
 import numpy
 import ext2pres
-from ext2pres import sql, calc_bary, read_geotiff, write_geotiff, write_sql, read_sql
-from ext2pres import NO_DATA, TILE_NET_SIZE, TILE_GROSS_SIZE, SCALE
-
-class Dir(Enum):
-    """Direction."""
-    LEFT = 1
-    RIGHT = 2
-    TOP = 3
-    DOWN = 4
+from ext2pres import read_geotiff, write_geotiff, write_sql, read_sql
+from ext2pres import sql, geo_delta, calc_bary, neighbor_id
+from ext2pres import NO_DATA, TILE_NET_SIZE, TILE_GROSS_SIZE, SCALE, Dir
 
 # Height random deviation. Consider local show 10ft, atlas 500ft
 # contours.
@@ -70,18 +63,21 @@ def get_partitions(polygons, points, pts):
         level += 1
     return partitions
 
+def get_covered(pts, pline, polygons):
+    """Get whether point is covered."""
+    sql(f"""
+      SELECT ST_Covers(wkb_geometry, 'POINT({pts[0]} {pts[1]})'::geometry)
+      FROM {polygons}
+      WHERE id = {pline['base']}
+    """)
+    return sql()[0][0]
+
 def handle_partitions(polygons, points, partitions, pts):
     """Handle all partitions for a single point."""
     # Matching is top down, thereby we don't have to evaluate holes.
     for partition in reversed(partitions):
         for pline in partition:
-            sql(f"""
-              SELECT ST_Covers(wkb_geometry, 'POINT({pts[0]} {pts[1]})'::geometry)
-              FROM {polygons}
-              WHERE id = {pline['base']}
-            """)
-            result = sql()[0]
-            if result[0]:
+            if get_covered(pts, pline, polygons):
                 peak_c = f"id IN ({','.join([str(p) for p in pline['peaks']])})"
                 if peak_c.endswith('()'):
                     peak_c = "FALSE"
@@ -175,41 +171,6 @@ def weighted_average(array, idx, weight):
         sumt += array[idx[0] + 1][idx[1] + 1] * locw
     return sumt / sumw
 
-def neighbor_id(direction: Dir, pts):
-    """Generate neighbor id."""
-    cut = (SCALE - 1, SCALE - 1)
-    if direction == Dir.LEFT:
-        delta = (0, 0, 0, 0, -1, 0)
-        if len(pts) == 6 and pts[4] == 0 or \
-           len(pts) == 4:
-            delta = (0, 0, -1, 0, SCALE - 1, 0)
-        if all(pts[2*i] == 0 for i in range(1, int(len(pts) / 2))):
-            delta = (-1, 0, SCALE - 1, 0, SCALE - 1, 0)
-    if direction == Dir.RIGHT:
-        delta = (0, 0, 0, 0, 1, 0)
-        if len(pts) == 6 and pts[4] == SCALE - 1 or \
-           len(pts) == 4:
-            delta = (0, 0, 1, 0, 1 - SCALE, 0)
-        if all(pts[2*i] == cut[i - 1] for i in range(1, int(len(pts) / 2))):
-            delta = (1, 0, 1 - SCALE, 0, 1 - SCALE, 0)
-    if direction == Dir.DOWN:
-        delta = (0, 0, 0, 0, 0, -1)
-        if len(pts) == 6 and pts[5] == 0 or \
-           len(pts) == 4:
-            delta = (0, 0, 0, -1, 0, SCALE - 1)
-        if all(pts[2*i + 1] == 0 for i in range(1, int(len(pts) / 2))):
-            delta = (0, -1, 0, SCALE - 1, 0, SCALE - 1)
-    if direction == Dir.TOP:
-        delta = (0, 0, 0, 0, 0, 1)
-        if len(pts) == 6 and pts[5] == SCALE - 1 or \
-           len(pts) == 4:
-            delta = (0, 0, 0, 1, 0, 1 - SCALE)
-        if all(pts[2*i + 1] == cut[i - 1] for i in range(1, int(len(pts) / 2))):
-            delta = (0, 1, 0, 1 - SCALE, 0, 1 - SCALE)
-    rpts = [sum(direction) for direction in zip(pts, delta)]
-    rpts[0] = (rpts[0] + 180) % 360 - 180
-    return ".".join([str(direction) for direction in rpts])
-
 # Atlas, domain, and local have geo coordinates, that are prefixed
 # geo.  Parsed coordinates are sorted x0,y0,x1,y1,..., where n
 # subdivides the unit n-1.  These are simply 'pts'.  The tiles also
@@ -263,9 +224,9 @@ def local_calc(domain_field, pts):
             frac_ly = (geo_y - pts[1] - pts[3] / SCALE) * SCALE * TILE_NET_SIZE - ras_dy
             avg = weighted_average(domain_field, (ras_dy, ras_dx), (1 - frac_ly, 1 - frac_lx))
             field[ras_y][ras_x] = avg
-            geo_y += 1 / TILE_NET_SIZE / TILE_NET_SIZE
+            geo_y += geo_delta("local")
             ras_y += 1
-        geo_x += 1 / TILE_NET_SIZE / TILE_NET_SIZE
+        geo_x += geo_delta("local")
         ras_x += 1
     return field
 
@@ -314,9 +275,9 @@ def domain_calc(atlas_field, pts):
             frac_dy = (geo_y - pts[1]) * TILE_NET_SIZE - ras_ay
             avg = weighted_average(atlas_field, (ras_ay, ras_ax), (1 - frac_dy, 1 - frac_dx))
             field[ras_y][ras_x] = avg
-            geo_y += 1 / TILE_NET_SIZE / SCALE
+            geo_y += geo_delta("domain")
             ras_y += 1
-        geo_x += 1 / TILE_NET_SIZE / SCALE
+        geo_x += geo_delta("domain")
         ras_x += 1
     return field
 
@@ -364,9 +325,9 @@ def atlas_calc(polygons, points, pts):
             avg_dist = handle_partitions(polygons, points, partitions, [geo_x, geo_y])
             dist[ras_y][ras_x] = int(1000 * avg_dist[1])
             field[ras_y][ras_x] = avg_dist[0]
-            geo_y += 1 / TILE_NET_SIZE
+            geo_y += geo_delta("atlas")
             ras_y += 1
-        geo_x += 1 / TILE_NET_SIZE
+        geo_x += geo_delta("atlas")
         ras_x += 1
     return (field, dist)
 
@@ -395,6 +356,7 @@ def tests():
     neighbor_tests1()
     neighbor_tests2()
     neighbor_tests3()
+    neighbor_tests4()
     interpolation_tests1()
     interpolation_tests2()
     interpolation_tests3()
@@ -496,6 +458,37 @@ def neighbor_tests3():
     assert neighbor_id(Dir.TOP, (0, 0, 0, 15, 0, 15)) == "0.1.0.0.0.0"
     num_tests += 1
     assert neighbor_id(Dir.DOWN, (0, 0, 0, 15, 0, 15)) == "0.0.0.15.0.14"
+
+    print(f"> {inspect.stack()[0][3]}: {num_tests} tests passed")
+
+def neighbor_tests4():
+    """Neighbor_id string."""
+    num_tests = 0
+
+    num_tests += 1
+    assert neighbor_id(Dir.LEFT, "100.0") == "99.0"
+    num_tests += 1
+    assert neighbor_id(Dir.RIGHT, "100.0") == "101.0"
+    num_tests += 1
+    assert neighbor_id(Dir.LEFT, "-100.0") == "-101.0"
+    num_tests += 1
+    assert neighbor_id(Dir.RIGHT, "-100.0") == "-99.0"
+    num_tests += 1
+    assert neighbor_id(Dir.LEFT, "0.0.0.0") == "-1.0.15.0"
+    num_tests += 1
+    assert neighbor_id(Dir.RIGHT, "0.0.0.0") == "0.0.1.0"
+    num_tests += 1
+    assert neighbor_id(Dir.TOP, "0.0.0.0") == "0.0.0.1"
+    num_tests += 1
+    assert neighbor_id(Dir.DOWN, "0.0.0.0") == "0.-1.0.15"
+    num_tests += 1
+    assert neighbor_id(Dir.LEFT, "0.0.0.0.0.0") == "-1.0.15.0.15.0"
+    num_tests += 1
+    assert neighbor_id(Dir.RIGHT, "0.0.0.0.0.0") == "0.0.0.0.1.0"
+    num_tests += 1
+    assert neighbor_id(Dir.TOP, "0.0.0.15.0.15") == "0.1.0.0.0.0"
+    num_tests += 1
+    assert neighbor_id(Dir.DOWN, "0.0.0.15.0.15") == "0.0.0.15.0.14"
 
     print(f"> {inspect.stack()[0][3]}: {num_tests} tests passed")
 

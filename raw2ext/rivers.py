@@ -192,7 +192,7 @@ def connect_to_level(lines, connect_to, level):
     sql(f"""
       SELECT id, ST_Distance(wkb_geometry, {geom})
       FROM {lines}
-      WHERE (style NOT LIKE 'Connected/%' OR style IS NULL)
+      WHERE (type NOT LIKE 'Lake/%')
         AND (
           type LIKE 'COASTLINE/tmp-lake%' OR type LIKE 'Lake%'
         )
@@ -218,7 +218,7 @@ def connect_to_level(lines, connect_to, level):
         pts = sql()[0]
         sql(f"""
           UPDATE {lines}
-          SET style = 'Connected/{level}',
+          SET type = 'Lake/{level}',
             wkb_geometry = ST_SetPoint(wkb_geometry, path - 1, '{pts[1]}'::geometry)
           FROM (
             SELECT (geo).path[1] AS path, (geo).geom AS geo FROM (
@@ -317,9 +317,8 @@ def execute(lines):
         level = level + 1
         sql(f"""
           SELECT ST_Collect(wkb_geometry) FROM (
-            SELECT wkb_geometry FROM {lines} WHERE type LIKE 'River/{level-1}/%'
-            UNION
-            SELECT wkb_geometry FROM {lines} WHERE style = 'Connected/{level-1}'
+            SELECT wkb_geometry FROM {lines}
+            WHERE type LIKE 'River/{level-1}' OR type LIKE 'Lake/{level-1}'
           )
         """)
         connect_to = sql()
